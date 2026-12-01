@@ -19,6 +19,7 @@ dpkg_wrapper = ROOT / "linux" / "dpkg"
 assert dpkg_wrapper.is_file()
 assert '"usr/local/bin/dpkg" to "usr/local/bin/dpkg"' in patch
 assert "install -Dm755 .droi/linux/dpkg tools/linuxfs/overlay/usr/local/bin/dpkg" in workflow
+assert "install -Dm755 .droi/linux/dpkg app/src/main/assets/linuxfs/usr/local/bin/dpkg" in workflow
 assert "/usr/local/bin/droiddeck-root" in dpkg_wrapper.read_text()
 assert 'exec /usr/bin/dpkg "$@"' in dpkg_wrapper.read_text()
 if len(sys.argv) > 1:
@@ -27,4 +28,22 @@ if len(sys.argv) > 1:
             asset = f"assets/linuxfs/usr/bin/{script}"
             assert apk.read(asset) == (ROOT / "linux" / script).read_bytes(), f"APK script mismatch: {asset}"
         assert apk.read("assets/linuxfs/usr/local/bin/dpkg") == dpkg_wrapper.read_bytes()
+
+import tempfile, os, stat, zipfile as zf, shutil, subprocess
+def _simulate_asset_staging():
+    with tempfile.TemporaryDirectory() as tmp:
+        dest = Path(tmp) / "app/src/main/assets/linuxfs/usr/local/bin/dpkg"
+        dest.parent.mkdir(parents=True)
+        subprocess.check_call(["install", "-Dm755", str(dpkg_wrapper), str(dest)])
+        assert dest.is_file()
+        assert dest.read_bytes() == dpkg_wrapper.read_bytes()
+        assert dest.stat().st_mode & 0o111
+        fake = Path(tmp) / "fake.apk"
+        with zf.ZipFile(fake, "w") as package:
+            for script in scripts:
+                package.writestr(f"assets/linuxfs/usr/bin/{script}", (ROOT / "linux" / script).read_bytes())
+            package.write(dest, "assets/linuxfs/usr/local/bin/dpkg")
+        with zf.ZipFile(fake) as package:
+            assert package.read("assets/linuxfs/usr/local/bin/dpkg") == dpkg_wrapper.read_bytes()
+_simulate_asset_staging()
 print("Droi guest script packaging and staging checks passed")

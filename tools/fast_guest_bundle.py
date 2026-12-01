@@ -23,6 +23,7 @@ def main():
         sources={f"usr/bin/{n}":ROOT/"linux"/n for n in GUEST}
         sources.update({f"usr/local/bin/{n}":upstream/"tools/linuxfs/overlay/usr/local/bin"/n for n in UPSTREAM})
         sources["usr/local/bin/droiddeck-desktop"]=upstream/"tools/linuxfs/desktop/droiddeck-desktop"
+        sources["usr/local/bin/dpkg"]=ROOT/"linux"/"dpkg"
         sums=[]
         for name, source in sorted(sources.items()):
             target=folder/name
