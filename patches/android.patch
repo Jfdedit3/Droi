@@ -551,9 +551,28 @@ diff --git a/app/src/main/java/com/droiddeck/launcher/agent/AgentGuest.kt b/app/
 diff --git a/app/src/main/java/com/droiddeck/launcher/runtime/LinuxRuntime.java b/app/src/main/java/com/droiddeck/launcher/runtime/LinuxRuntime.java
 --- a/app/src/main/java/com/droiddeck/launcher/runtime/LinuxRuntime.java
 +++ b/app/src/main/java/com/droiddeck/launcher/runtime/LinuxRuntime.java
-@@ -251,9 +251,19 @@
-             bind(cmd, runtimeDir.getPath() + ":" + GUEST_RUNTIME_DIR);
-         }
+@@ -193,9 +193,7 @@
+     }
+ 
+     public static List<String> rootPrefix(Context context, File root, String cwd) {
+-        List<String> cmd = prootPrefix(context, root, cwd, true);
+-        cmd.add("--link2symlink");
+-        return cmd;
++        return prootPrefix(context, root, cwd, true);
+     }
+ 
+     public static List<String> prootPrefix(Context context, File root, String cwd, boolean fakeRoot) {
+@@ -214,6 +212,9 @@
+         cmd.add(root.getPath());
+         cmd.add("-w");
+         cmd.add(cwd);
++        // Android SELinux denies hard links. link/linkat already leave the
++        // fast path, so --link2symlink does not disable ProotFastPath.
++        cmd.add("--link2symlink");
+         return cmd;
+     }
+ 
+@@ -253,6 +254,16 @@
          if (sessionRoot != null) bind(cmd, sessionRoot.getPath());
          if (externalStorage != null && externalStorage.isDirectory()) {
              bind(cmd, externalStorage.getPath());
@@ -570,4 +589,20 @@ diff --git a/app/src/main/java/com/droiddeck/launcher/runtime/LinuxRuntime.java 
          }
          File shm = new File(liveDir(context), "shm");
          shm.mkdirs();
-         bind(cmd, shm.getPath() + ":/dev/shm");
+diff --git a/app/src/test/java/com/droiddeck/launcher/runtime/LinuxRuntimeRootPrefixTest.kt b/app/src/test/java/com/droiddeck/launcher/runtime/LinuxRuntimeRootPrefixTest.kt
+--- a/app/src/test/java/com/droiddeck/launcher/runtime/LinuxRuntimeRootPrefixTest.kt
++++ b/app/src/test/java/com/droiddeck/launcher/runtime/LinuxRuntimeRootPrefixTest.kt
+@@ -35,11 +35,11 @@
+             LinuxRuntime.commandWithBinds(context, root, emptyList(), emptyList(), true))
+     }
+ 
+-    @Test fun userCommandsKeepTheAppUidAndRealLinks() {
++    @Test fun userCommandsKeepTheAppUidAndEmulateHardLinks() {
+         val cmd = LinuxRuntime.commandWithBinds(context, root, emptyList(), guest)
+         val uid = android.os.Process.myUid()
+         assertFalse("-0" in cmd)
+-        assertFalse("--link2symlink" in cmd)
++        assertTrue("--link2symlink" in cmd)
+         assertEquals("$uid:$uid", cmd[cmd.indexOf("-i") + 1])
+         assertEquals(LinuxRuntime.prootPrefix(context, root, "/root"), cmd.dropLast(guest.size))
+     }
