@@ -3,6 +3,18 @@ name: Build Droi APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'LICENSE'
+      - '.gitignore'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'LICENSE'
+      - '.gitignore'
   workflow_dispatch:
 
 permissions:
@@ -32,6 +44,7 @@ jobs:
           bash -n linux/droi-shell-session
           python3 -m py_compile linux/droi-shell linux/droi-update linux/droi-game-downloader
           python3 tests/test_game_downloader.py
+          python3 tests/test_pins.py
           python3 tests/test_droi_update.py
           python3 tests/test_first_setup.py
           python3 tests/test_shared_storage.py
@@ -66,6 +79,7 @@ jobs:
   guest-hotfix:
     name: Fast Linux script bundle (no APK compilation)
     needs: checks
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -97,6 +111,7 @@ jobs:
 
   xbox:
     name: Prepare shared ARM64 runtime dependencies
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -139,6 +154,7 @@ jobs:
 
   components:
     name: Prepare Linux and Android components
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
@@ -346,6 +362,7 @@ jobs:
   build:
     name: Compile and verify ARM64 APK
     needs: [checks, components, xbox]
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -628,7 +645,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     permissions:
       contents: write
     uses: ./.github/workflows/publish-apk.yml

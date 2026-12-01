@@ -1,5 +1,8 @@
 #!/bin/bash
 set -euo pipefail
+# Official OpenCode v2 installer, SHA-256 computed from the live file on 2026-12-01.
+OPENCODE_INSTALL_URL=https://opencode.ai/v2/install
+OPENCODE_INSTALL_SHA256=b60226508704fc97d7b9d12ae6d4a6f819dfe02b22c190a0425c14ef632b056b
 root_cmd=()
 if [ "$(id -u)" != 0 ]; then root_cmd=(/usr/local/bin/droiddeck-root); fi
 export TMPDIR=/tmp
@@ -331,7 +334,11 @@ case "${1:-}" in
           exit 0
         fi
         echo "OpenCode : installateur officiel v2 (Linux ARM64)"
-        curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 60 --retry 2 https://opencode.ai/v2/install -o "$temp/install.sh" || exit 1
+        curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 60 --retry 2 "$OPENCODE_INSTALL_URL" -o "$temp/install.sh" || exit 1
+        printf '%s  %s\n' "$OPENCODE_INSTALL_SHA256" "$temp/install.sh" | sha256sum -c - || {
+          echo "Empreinte SHA-256 de l'installateur OpenCode incorrecte." >&2
+          exit 1
+        }
         # Stage the official install in an isolated HOME so a failed download
         # or execution never replaces an existing usable binary or profile.
         HOME="$temp/home" SHELL=/bin/bash TMPDIR="$temp" bash "$temp/install.sh" "${args[@]}" || exit 1
