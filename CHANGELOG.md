@@ -11,6 +11,7 @@ Ce fichier reprend l’historique cumulé de Droi. L’état actuel du projet es
 
 ## Applications et configuration initiale
 
+- La configuration initiale et Droi Update réparent automatiquement un dpkg interrompu (`dpkg --configure -a`, `apt-get -f install`) dans le contexte privilégié PRoot de DroidDeck (`droiddeck-root`, option `-0`), retirent les verrous orphelins s’il n’y a plus de processus apt/dpkg, et réessayent une fois l’étape en échec. Un wrapper `/usr/local/bin/dpkg` permet aussi de lancer `dpkg` depuis le terminal du bureau (l’invite `root@DroidDeck` n’est pas un vrai root).
 - Installation automatique de Brave (dépôt APT officiel signé), ChatGPT Desktop ARM64 et OpenCode au premier lancement, avec reprise par étapes et journal exportable.
 - ChatGPT : paquet officiel HTTPS, mode latest ou version + empreinte épinglée, confirmation avant désactivation du sandbox sous PRoot, raccourci web retiré.
 - OpenCode : d’abord paquet npm natif `@opencode/cli-linux-arm64`, puis installateur officiel v2 `https://opencode.ai/v2/install` sans NPM, dans un HOME temporaire, binaire testé avant remplacement. Depuis décembre 2026, l’installateur est vérifié par SHA-256 avant exécution.

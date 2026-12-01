@@ -4,8 +4,67 @@ set -euo pipefail
 OPENCODE_INSTALL_URL=https://opencode.ai/v2/install
 OPENCODE_INSTALL_SHA256=b60226508704fc97d7b9d12ae6d4a6f819dfe02b22c190a0425c14ef632b056b
 root_cmd=()
-if [ "$(id -u)" != 0 ]; then root_cmd=(/usr/local/bin/droiddeck-root); fi
+if [ -x /usr/local/bin/droiddeck-root ]; then
+  # Same privileged PRoot (-0 --link2symlink) as first-setup, even if the
+  # desktop prompt already looks like root@DroidDeck.
+  root_cmd=(/usr/local/bin/droiddeck-root)
+elif [ "$(id -u)" != 0 ]; then
+  root_cmd=(/usr/local/bin/droiddeck-root)
+fi
 export TMPDIR=/tmp
+# BEGIN APT_REPAIR
+# Self-heal a dpkg/apt state left half-finished after a kill, sleep, or app close.
+DROI_PROC_DIR="${DROI_PROC_DIR:-/proc}"
+DROI_APT_LOCKS="${DROI_APT_LOCKS:-/var/lib/dpkg/lock:/var/lib/dpkg/lock-frontend:/var/lib/apt/lists/lock:/var/cache/apt/archives/lock}"
+# Prefer DroidDeck's privileged PRoot. Tests may set DROI_ROOT_HELPER.
+privileged() {
+  if [ -n "${DROI_ROOT_HELPER:-}" ] && [ -x "$DROI_ROOT_HELPER" ]; then
+    "$DROI_ROOT_HELPER" "$@"
+  elif [ "${#root_cmd[@]}" -gt 0 ]; then
+    "${root_cmd[@]}" "$@"
+  else
+    "$@"
+  fi
+}
+apt_process_running() {
+  local comm name
+  for comm in "$DROI_PROC_DIR"/[0-9]*/comm; do
+    [ -r "$comm" ] || continue
+    name=$(tr -d '\n' < "$comm" 2>/dev/null || true)
+    case "$name" in
+      apt|apt-get|dpkg|aptitude|unattended-upgr|unattended-upgrade) return 0 ;;
+    esac
+  done
+  return 1
+}
+clear_stale_apt_locks() {
+  if apt_process_running; then
+    echo "APT ou dpkg est encore en cours ; les verrous sont conservés."
+    return 0
+  fi
+  local IFS=:
+  local files=($DROI_APT_LOCKS)
+  unset IFS
+  echo "Suppression des verrous APT/dpkg orphelins."
+  privileged rm -f -- "${files[@]}" || true
+}
+repair_apt() {
+  export DEBIAN_FRONTEND=noninteractive
+  echo "== Réparation d'un état APT/dpkg interrompu =="
+  clear_stale_apt_locks
+  privileged dpkg --configure -a || true
+  privileged apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3 -o Dpkg::Options::=--force-confold -y -f install || true
+}
+apt_retry() {
+  export DEBIAN_FRONTEND=noninteractive
+  if "$@"; then
+    return 0
+  fi
+  echo "Échec d'APT ; réparation puis nouvel essai."
+  repair_apt
+  "$@"
+}
+# END APT_REPAIR
 usage() {
   cat <<'HELP'
 Droi : gestionnaire d’applications Linux
@@ -142,6 +201,7 @@ install_defaults() {
   flock -n 7 || { echo "Installation initiale déjà en cours."; return 1; }
   umask 077
   export DEBIAN_FRONTEND=noninteractive
+  repair_apt
   local failed=0
   exec > >(tee -a "$HOME/.cache/droi/default-apps.log") 2>&1
   echo "=== Droi : installation des applications par défaut ==="
@@ -176,23 +236,24 @@ system_setup() (
   flock -n 6 || { echo "Configuration initiale déjà en cours."; exit 1; }
   umask 077
   export DEBIAN_FRONTEND=noninteractive
+  repair_apt
   if [ ! -f "$setup_marker" ] && [ ! -f "$system_marker" ]; then
     (
       exec 8>"$HOME/.cache/droi/apps.lock"
       flock -w 600 8 || { echo "Un autre gestionnaire Droi utilise APT."; exit 1; }
       apt_cmd=("${root_cmd[@]}" apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3)
       echo "== SETUP 1/5 Actualisation des dépôts Ubuntu =="
-      "${apt_cmd[@]}" -o APT::Update::Error-Mode=any update || exit 1
+      apt_retry "${apt_cmd[@]}" -o APT::Update::Error-Mode=any update || exit 1
       echo "== SETUP 2/5 Dépendances du bureau et outils système =="
-      "${apt_cmd[@]}" -y --no-remove -o Dpkg::Options::=--force-confold install \
+      apt_retry "${apt_cmd[@]}" -y --no-remove -o Dpkg::Options::=--force-confold install \
         ca-certificates curl wget unzip zip xz-utils zstd util-linux \
         python3 python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0 gir1.2-wnck-3.0 \
         openbox metacity xwayland xauth x11-utils x11-xserver-utils dbus-x11 xdg-utils \
         desktop-file-utils shared-mime-info fonts-noto-core fonts-dejavu-core \
         libgl1-mesa-dri libglx-mesa0 nodejs npm git aria2 || exit 1
       echo "== SETUP 3/5 Mises à jour Ubuntu (sécurité et paquets) =="
-      "${apt_cmd[@]}" -y --with-new-pkgs --no-remove -o Dpkg::Options::=--force-confold upgrade || exit 1
-      "${apt_cmd[@]}" check || exit 1
+      apt_retry "${apt_cmd[@]}" -y --with-new-pkgs --no-remove -o Dpkg::Options::=--force-confold upgrade || exit 1
+      apt_retry "${apt_cmd[@]}" check || exit 1
     ) || exit 1
     printf "%s\n" complete > "$system_marker.tmp" || exit 1
     mv -f "$system_marker.tmp" "$system_marker" || exit 1
@@ -201,8 +262,8 @@ system_setup() (
       exec 8>"$HOME/.cache/droi/apps.lock"
       flock -w 600 8 || exit 1
       echo "== SETUP 2/5 Gestionnaire de fenêtres compatible Steam =="
-      "${root_cmd[@]}" apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update || exit 1
-      "${root_cmd[@]}" apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3 -y --no-remove install metacity || exit 1
+      apt_retry "${root_cmd[@]}" apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update || exit 1
+      apt_retry "${root_cmd[@]}" apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3 -y --no-remove install metacity || exit 1
     ) || exit 1
   fi
   echo "== SETUP 4/5 Brave, ChatGPT, OpenCode, DepotDownloader =="
@@ -210,7 +271,7 @@ system_setup() (
   local app_result=0
   /usr/bin/droi-apps defaults || app_result=$?
   echo "== SETUP 5/5 Vérification de l'installation =="
-  "${root_cmd[@]}" apt-get -o DPkg::Lock::Timeout=600 check || exit 1
+  apt_retry "${root_cmd[@]}" apt-get -o DPkg::Lock::Timeout=600 check || exit 1
   /usr/bin/droi-apps shortcuts || exit 1
   if [ "$app_result" != 0 ] || ! defaults_needed; then
     echo "Ubuntu est prêt. Certaines applications restent à installer : droi-apps defaults."
@@ -289,8 +350,8 @@ case "${1:-}" in
         [ "$version" = latest ] || [ "$actual_version" = "$version" ] || { echo "Version du paquet différente de celle demandée" >&2; exit 1; }
         echo "Installation du paquet officiel ChatGPT $actual_version (arm64)"
         chmod 755 "$temp"; chmod 644 "$deb"
-        "${root_cmd[@]}" apt-get -o Acquire::Retries=3 update
-        "${root_cmd[@]}" apt-get -o DPkg::Lock::Timeout=600 install -y "$deb"
+        apt_retry "${root_cmd[@]}" apt-get -o Acquire::Retries=3 update
+        apt_retry "${root_cmd[@]}" apt-get -o DPkg::Lock::Timeout=600 install -y "$deb"
         [ "$(dpkg-query -W -f='${Status}' chatgpt)" = "install ok installed" ]
         [ -x /usr/bin/chatgpt ]
         shortcuts
@@ -304,10 +365,10 @@ case "${1:-}" in
         curl --proto '=https' --proto-redir '=https' -fL --retry 3 "$base/brave-browser.sources" -o "$temp/brave.sources"
         "${root_cmd[@]}" install -Dm644 "$temp/brave.gpg" /usr/share/keyrings/brave-browser-archive-keyring.gpg
         "${root_cmd[@]}" install -Dm644 "$temp/brave.sources" /etc/apt/sources.list.d/brave-browser-release.sources
-        "${root_cmd[@]}" apt-get -o Acquire::Retries=3 update
+        apt_retry "${root_cmd[@]}" apt-get -o Acquire::Retries=3 update
         package=brave-browser
         [ "$version" = latest ] || package="brave-browser=$version"
-        "${root_cmd[@]}" apt-get -o DPkg::Lock::Timeout=600 install -y "$package"
+        apt_retry "${root_cmd[@]}" apt-get -o DPkg::Lock::Timeout=600 install -y "$package"
         [ "$(dpkg-query -W -f='${Status}' brave-browser)" = "install ok installed" ]
         [ -x /usr/bin/brave-browser ]
         shortcuts

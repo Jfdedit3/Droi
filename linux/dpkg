@@ -1,0 +1,11 @@
+#!/bin/bash
+# The Plasma session sets USER=root (prompt root@DroidDeck) but stays on
+# DroidDeck's fast path, without PRoot -0. Bare dpkg then fails with
+# "requested operation requires superuser privilege". Route through the
+# same privileged PRoot as first-setup and the apt wrappers.
+if [ "$(id -u)" != 0 ]; then
+  if [ -x /usr/local/bin/droiddeck-root ]; then
+    exec /usr/local/bin/droiddeck-root /usr/bin/dpkg "$@"
+  fi
+fi
+exec /usr/bin/dpkg "$@"

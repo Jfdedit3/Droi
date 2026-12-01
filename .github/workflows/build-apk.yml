@@ -38,6 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           bash -n linux/droi-apps
+          bash -n linux/dpkg
           bash -n linux/droi-chromium-launch
           python3 tests/test_chromium_consent.py
           python3 -m py_compile linux/droi-notify
@@ -578,6 +579,7 @@ jobs:
           for script in droi-apps droi-doctor droi-windows droi-shell droi-shell-session droi-update droi-chromium-launch droi-notify droi-game-downloader opencode; do
             install -Dm755 ".droi/linux/$script" "tools/linuxfs/overlay/usr/bin/$script"
           done
+          install -Dm755 .droi/linux/dpkg tools/linuxfs/overlay/usr/local/bin/dpkg
           bash tools/ci/install-ubuntu-packages.sh gcc-aarch64-linux-gnu libc6-dev-arm64-cross
           mkdir -p app/src/main/assets/linuxfs/usr/local/bin
           aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -Werror .droi/tests/static-fs-probe.c -o app/src/main/assets/linuxfs/usr/local/bin/droi-static-probe

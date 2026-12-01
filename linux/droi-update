@@ -17,6 +17,70 @@ API = "https://api.github.com/repos/Jfdedit3/Droi/releases/latest"
 CACHE = Path.home() / ".cache/droi"
 LOG = CACHE / "system-update.log"
 
+
+PROC_DIR = Path("/proc")
+APT_LOCKS = (
+    "/var/lib/dpkg/lock",
+    "/var/lib/dpkg/lock-frontend",
+    "/var/lib/apt/lists/lock",
+    "/var/cache/apt/archives/lock",
+)
+APT_PROCESS_NAMES = {
+    "apt", "apt-get", "dpkg", "aptitude", "unattended-upgr", "unattended-upgrade",
+}
+
+def apt_process_running(proc_dir=None):
+    root = Path(proc_dir) if proc_dir is not None else PROC_DIR
+    for comm in root.glob("[0-9]*/comm"):
+        try:
+            name = comm.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if name in APT_PROCESS_NAMES:
+            return True
+    return False
+
+def clear_stale_apt_locks(root, emit=lambda *_: None, proc_dir=None, locks=None):
+    if apt_process_running(proc_dir):
+        emit("APT ou dpkg est encore en cours ; les verrous sont conservés.\n")
+        return False
+    emit("Suppression des verrous APT/dpkg orphelins.\n")
+    for lock in list(locks if locks is not None else APT_LOCKS):
+        subprocess.run(root + ["rm", "-f", "--", lock], check=False, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return True
+
+def _run_logged(argv, env, emit):
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          stdin=subprocess.DEVNULL, text=True, errors="replace", env=env) as process:
+        for line in process.stdout:
+            emit(line)
+        return process.wait()
+
+def repair_apt(root, env, emit=lambda *_: None):
+    emit("=== Réparation d'un état APT/dpkg interrompu ===\n")
+    clear_stale_apt_locks(root, emit)
+    _run_logged(root + ["dpkg", "--configure", "-a"], env, emit)
+    _run_logged(root + ["apt-get", "-o", "DPkg::Lock::Timeout=600", "-o", "Acquire::Retries=3",
+                        "-o", "Dpkg::Options::=--force-confold", "-y", "-f", "install"], env, emit)
+
+def run_apt_step(argv, env, emit, root):
+    code = _run_logged(argv, env, emit)
+    if code == 0:
+        return 0
+    emit("Échec d'APT ; réparation puis nouvel essai.\n")
+    repair_apt(root, env, emit)
+    return _run_logged(argv, env, emit)
+
+
+def guest_root_cmd():
+    helper = "/usr/local/bin/droiddeck-root"
+    if os.access(helper, os.X_OK):
+        return [helper]
+    if os.geteuid() == 0:
+        return []
+    raise RuntimeError("Accès administrateur Linux indisponible.")
+
 def version_number(tag):
     match = re.fullmatch(r"droi-(\d+)", tag or "")
     return int(match.group(1)) if match else 0
@@ -57,9 +121,7 @@ def release_status():
 
 def maintain(emit, stage, update_apps=True):
     CACHE.mkdir(mode=0o700, parents=True, exist_ok=True)
-    root = [] if os.geteuid() == 0 else ["/usr/local/bin/droiddeck-root"]
-    if root and not os.access(root[0], os.X_OK):
-        raise RuntimeError("Accès administrateur Linux indisponible.")
+    root = guest_root_cmd()
     with open(CACHE / "apps.lock", "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -74,15 +136,14 @@ def maintain(emit, stage, update_apps=True):
                 log.flush()
                 if "--before-launch" in sys.argv: print("[droi-update] " + line.rstrip(),flush=True)
                 emit(line)
+            output("\n")
+            repair_apt(root, env, output)
             for index, (name, argv) in enumerate(steps):
                 stage(index, len(steps)+1, name)
                 output("\n=== " + name + " ===\n")
-                with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                      stdin=subprocess.DEVNULL, text=True, errors="replace", env=env) as process:
-                    for line in process.stdout:
-                        output(line)
-                    if process.wait():
-                        raise RuntimeError(name + " : code " + str(process.returncode))
+                code = run_apt_step(argv, env, output, root)
+                if code:
+                    raise RuntimeError(name + " : code " + str(code))
             stage(len(steps), len(steps)+1, "Vérification APK Droi")
             try:
                 output("\n" + release_status() + "\n")
@@ -200,7 +261,7 @@ def main():
                 if first_run:
                     CACHE.mkdir(mode=0o700,parents=True,exist_ok=True)
                     with os.fdopen(os.open(CACHE / "first-setup.log",os.O_WRONLY|os.O_CREAT|os.O_APPEND,0o600),"a",encoding="utf-8") as log:
-                        with subprocess.Popen(["/usr/bin/droi-apps","setup"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,text=True,errors="replace") as proc:
+                        with subprocess.Popen(["/usr/bin/droi-apps","setup"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,text=True,errors="replace",env=dict(os.environ,DEBIAN_FRONTEND="noninteractive",TMPDIR="/tmp",PYTHONUNBUFFERED="1")) as proc:
                             for line in proc.stdout:
                                 log.write(line);log.flush()
                                 print("[droi-setup] " + line.rstrip(),flush=True)
