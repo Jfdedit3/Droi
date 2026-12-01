@@ -15,6 +15,9 @@ print("First setup integration checks passed")
 assert apps.index('mv -f "$system_marker.tmp" "$system_marker"') < apps.index("== SETUP 4/5")
 assert "timeout=30" in apps
 assert "https://opencode.ai/v2/install" in apps
+assert "OPENCODE_INSTALL_SHA256=b60226508704fc97d7b9d12ae6d4a6f819dfe02b22c190a0425c14ef632b056b" in apps
+assert "sha256sum -c" in apps
+assert 'curl' in apps and "| bash" not in apps
 assert "--no-modify-path" in apps
 assert "npm install" not in apps
 assert "npm" not in update[update.index("def installed_opencode"):update.index("def release_status")]
