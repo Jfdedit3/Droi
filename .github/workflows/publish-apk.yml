@@ -11,6 +11,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: src
       - uses: actions/download-artifact@v4
         with:
           name: Droi-Desktop-APK
@@ -31,7 +36,26 @@ jobs:
           if [[ "$latest" =~ ^droi-([0-9]+)$ ]] && (( BASH_REMATCH[1] > code )); then
             publish_as_latest=false
           fi
-          gh release create "$tag" dist/Droi-Desktop-arm64.apk \
+          droiddeck=$(awk '/repository: Droid-Deck\/DroidDeck/{getline; if ($1=="ref:") {print $2; exit}}' src/.github/workflows/build-apk.yml)
+          [ -n "$droiddeck" ]
+          mkdir -p dist
+          git -C src archive --format=tar.gz --prefix="Droi-${GITHUB_SHA}/" -o "$GITHUB_WORKSPACE/dist/Droi-Desktop-source.tar.gz" HEAD
+          cat > dist/SOURCES.txt <<EOF
+          Sources correspondant à Droi Desktop ${GITHUB_RUN_NUMBER} (${tag})
+
+          Licence : GNU GPL v3 (voir LICENSE dans l'archive).
+          Code Droi : https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}
+          Archive jointe : Droi-Desktop-source.tar.gz (ce dépôt à ${GITHUB_SHA}).
+          Moteur amont DroidDeck (GPL v3) : https://github.com/Droid-Deck/DroidDeck/tree/${droiddeck}
+          Patchs appliqués : patches/android.patch, patches/linux.patch, chatgpt-proot.patch
+          Compilation : .github/workflows/build-apk.yml
+          EOF
+          sed -i 's/^          //' dist/SOURCES.txt
+          notes="APK Android ARM64. Ubuntu KDE Plasma Aurora avec Brave.
+
+          Sources (GPL v3) : l'archive Droi-Desktop-source.tar.gz et SOURCES.txt sont jointes à cette release. Le moteur amont est DroidDeck ${droiddeck}, avec les patchs du dépôt Droi."
+          notes=$(printf '%s\n' "$notes" | sed 's/^          //')
+          gh release create "$tag" dist/Droi-Desktop-arm64.apk dist/Droi-Desktop-source.tar.gz dist/SOURCES.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Droi Desktop $GITHUB_RUN_NUMBER" --latest="$publish_as_latest" \
-            --notes "APK Android ARM64. Ubuntu KDE Plasma avec Brave."
+            --notes "$notes"

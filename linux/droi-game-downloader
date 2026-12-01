@@ -1,12 +1,15 @@
 #!/usr/bin/python3
 """Droi Game Downloader: SteamRE DepotDownloader frontend for ARM64."""
-import os, sys, re, shutil, subprocess, tempfile, zipfile, stat, fcntl
+import os, sys, re, shutil, subprocess, tempfile, zipfile, stat, fcntl, hashlib
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
 TAG="DepotDownloader_3.4.0"
 ASSET="DepotDownloader-linux-arm64.zip"
 URL="https://github.com/SteamRE/DepotDownloader/releases/download/"+TAG+"/"+ASSET
+# SHA-256 and size computed from the official GitHub asset on 2026-12-01.
+SHA256="d9fb612ccebc1db8eeea3b4045d2221ec70431381393ce908fb72f01d4f9c812"
+SIZE=32026406
 BASE=Path.home()/".local/share/droi"
 ENGINE=BASE/"depotdownloader"/TAG
 GAMES=BASE/"games"
@@ -48,8 +51,11 @@ def install_engine():
             print("DepotDownloader ARM64 : téléchargement de 32 Mo...",flush=True)
             subprocess.run(["curl","--proto","=https","--proto-redir","=https","-fL","--retry","3","--connect-timeout","15","--max-time","600","--progress-bar","-o",str(archive),URL],check=True)
             print("DepotDownloader : vérification et extraction...",flush=True)
-            if archive.stat().st_size!=32026406:
+            if archive.stat().st_size!=SIZE:
                 raise RuntimeError("Taille du paquet moteur inattendue")
+            digest=hashlib.sha256(archive.read_bytes()).hexdigest()
+            if digest!=SHA256:
+                raise RuntimeError("Empreinte SHA-256 du moteur inattendue")
             with zipfile.ZipFile(archive) as z:
                 if sum(x.file_size for x in z.infolist())>512*1024*1024:
                     raise RuntimeError("Archive trop volumineuse")
